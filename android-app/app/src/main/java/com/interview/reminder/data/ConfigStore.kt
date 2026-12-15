@@ -10,6 +10,14 @@ class ConfigStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    var mail163User: String
+        get() = prefs.getString(KEY_163_USER, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_163_USER, value.trim()).apply()
+
+    var mail163AuthCode: String
+        get() = prefs.getString(KEY_163_AUTH_CODE, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_163_AUTH_CODE, value.trim()).apply()
+
     var workerBaseUrl: String
         get() = prefs.getString(KEY_BASE_URL, "")?.trim().orEmpty()
         set(value) = prefs.edit().putString(KEY_BASE_URL, value.trim().trimEnd('/')).apply()
@@ -31,6 +39,50 @@ class ConfigStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_SYNC_MSG, value).apply()
 
     fun getCachedEvents(): List<InterviewEvent> = InterviewEvent.listFromJson(cachedEventsJson)
+
+    fun saveEvents(events: List<InterviewEvent>) {
+        cachedEventsJson = InterviewEvent.listToJson(events)
+    }
+
+    /**
+     * 合并新拉取的事件并保留本地已完成状态（若时间/入口发生实质变更则重新唤醒）
+     */
+    fun mergeAndSaveEvents(incoming: List<InterviewEvent>): List<InterviewEvent> {
+        val existingMap = getCachedEvents().associateBy { it.id }.toMutableMap()
+        for (ev in incoming) {
+            val prev = existingMap[ev.id]
+            if (prev == null) {
+                existingMap[ev.id] = ev
+            } else {
+                val unchanged = prev.startTime == ev.startTime &&
+                    prev.deadline == ev.deadline &&
+                    prev.locationOrUrl == ev.locationOrUrl &&
+                    prev.accessCode == ev.accessCode
+                existingMap[ev.id] = if (unchanged) {
+                    ev.copy(status = prev.status, updatedAt = prev.updatedAt)
+                } else {
+                    ev.copy(status = "pending")
+                }
+            }
+        }
+        val merged = existingMap.values.sortedBy {
+            it.targetInstant()?.toEpochMilli() ?: Long.MAX_VALUE
+        }
+        saveEvents(merged)
+        return merged
+    }
+
+    fun toggleEventStatus(eventId: String): List<InterviewEvent> {
+        val updated = getCachedEvents().map { ev ->
+            if (ev.id == eventId) {
+                ev.copy(status = if (ev.status == "done") "pending" else "done")
+            } else {
+                ev
+            }
+        }
+        saveEvents(updated)
+        return updated
+    }
 
     fun getCalendarEventId(eventId: String): Long {
         return prefs.getLong("cal_id_$eventId", -1L)
@@ -54,6 +106,8 @@ class ConfigStore(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "interview_reminder_prefs"
+        private const val KEY_163_USER = "mail_163_user"
+        private const val KEY_163_AUTH_CODE = "mail_163_auth_code"
         private const val KEY_BASE_URL = "worker_base_url"
         private const val KEY_API_TOKEN = "api_token"
         private const val KEY_AUTO_SYNC_CALENDAR = "auto_sync_calendar"

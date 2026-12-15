@@ -91,6 +91,32 @@ data class InterviewEvent(
 
     companion object {
         /**
+         * 将事件列表序列化为 JSON 数组文本
+         */
+        fun listToJson(events: List<InterviewEvent>): String {
+            val array = JSONArray()
+            for (ev in events) {
+                val obj = JSONObject().apply {
+                    put("id", ev.id)
+                    put("company", ev.company)
+                    put("position", ev.position)
+                    put("event_type", ev.eventType)
+                    put("round", ev.round)
+                    put("start_time", ev.startTime ?: JSONObject.NULL)
+                    put("end_time", ev.endTime ?: JSONObject.NULL)
+                    put("deadline", ev.deadline ?: JSONObject.NULL)
+                    put("location_or_url", ev.locationOrUrl)
+                    put("access_code", ev.accessCode)
+                    put("summary", ev.summary)
+                    put("status", ev.status)
+                    put("updated_at", ev.updatedAt)
+                }
+                array.put(obj)
+            }
+            return array.toString()
+        }
+
+        /**
          * 从 JSON 数组文本反序列化事件列表
          */
         fun listFromJson(jsonText: String): List<InterviewEvent> {
