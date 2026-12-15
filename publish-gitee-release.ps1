@@ -45,11 +45,14 @@ $ReleaseResp = Invoke-RestMethod `
 $ReleaseId = $ReleaseResp.id
 Write-Host "已创建 Release ID: $ReleaseId"
 
-# 3. 上传 APK 附件到该 Release（手机端即可直接检测到并下载覆盖安装）
-Write-Host "[3/3] 正在上传 163面试提醒.apk 附件到 Gitee Release..."
+# 3. 上传 APK 附件到该 Release（复制到纯英文临时路径上传，避免 curl 在中文路径下报错）
+Write-Host "[3/3] 正在上传安装包附件到 Gitee Release..."
+$AsciiTempApk = Join-Path $env:TEMP "interview-reminder-$VersionTag.apk"
+Copy-Item $ApkTarget $AsciiTempApk -Force
 & curl.exe -sS -X POST `
     "https://gitee.com/api/v5/repos/$Owner/$Repo/releases/$ReleaseId/attach_files" `
     -F "access_token=$GiteeAccessToken" `
-    -F "file=@$ApkTarget"
+    -F "file=@$AsciiTempApk"
+Remove-Item $AsciiTempApk -Force -ErrorAction SilentlyContinue
 
 Write-Host "`n发布完成！现在打开手机 App -> 设置与更新 -> 点击「保存并检查更新」即可在线升级到 $VersionTag"
