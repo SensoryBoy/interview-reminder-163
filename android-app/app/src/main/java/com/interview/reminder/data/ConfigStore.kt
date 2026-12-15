@@ -29,8 +29,11 @@ class ConfigStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_API_TOKEN, value.trim()).apply()
 
     var giteeRepo: String
-        get() = prefs.getString(KEY_GITEE_REPO, "")?.trim().orEmpty()
-        set(value) = prefs.edit().putString(KEY_GITEE_REPO, value.trim()).apply()
+        get() = prefs.getString(KEY_GITEE_REPO, DEFAULT_GITEE_REPO)
+            ?.trim()
+            ?.ifBlank { DEFAULT_GITEE_REPO }
+            ?: DEFAULT_GITEE_REPO
+        set(value) = prefs.edit().putString(KEY_GITEE_REPO, value.trim().ifBlank { DEFAULT_GITEE_REPO }).apply()
 
     var giteeToken: String
         get() = prefs.getString(KEY_GITEE_TOKEN, "")?.trim().orEmpty()
@@ -132,6 +135,7 @@ class ConfigStore(context: Context) {
         private const val KEY_API_TOKEN = "api_token"
         private const val KEY_GITEE_REPO = "gitee_repo"
         private const val KEY_GITEE_TOKEN = "gitee_token"
+        private const val DEFAULT_GITEE_REPO = "pbshine/interview-reminder-163"
         private const val KEY_AUTO_SYNC_CALENDAR = "auto_sync_calendar"
         private const val KEY_CACHED_EVENTS = "cached_events_json"
         private const val KEY_LAST_SYNC_MSG = "last_sync_msg"
