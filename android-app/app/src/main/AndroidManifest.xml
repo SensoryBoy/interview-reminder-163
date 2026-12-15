@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- 忽略电池优化引导权限（辅助防止荣耀/小米杀后台） -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 应用内下载新版 APK 后调起系统覆盖安装器权限 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ 包可见性声明：允许检测并直接唤起网易邮箱大师客户端 -->
     <queries>
@@ -50,6 +52,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/interview_widget_info" />
         </receiver>
+
+        <!-- 在线更新 APK 安装文件共享 Provider -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileProvider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
     </application>
 

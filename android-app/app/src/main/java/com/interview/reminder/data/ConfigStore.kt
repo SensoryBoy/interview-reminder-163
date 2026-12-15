@@ -28,6 +28,14 @@ class ConfigStore(context: Context) {
         get() = prefs.getString(KEY_API_TOKEN, "")?.trim().orEmpty()
         set(value) = prefs.edit().putString(KEY_API_TOKEN, value.trim()).apply()
 
+    var giteeRepo: String
+        get() = prefs.getString(KEY_GITEE_REPO, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_GITEE_REPO, value.trim()).apply()
+
+    var giteeToken: String
+        get() = prefs.getString(KEY_GITEE_TOKEN, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_GITEE_TOKEN, value.trim()).apply()
+
     var autoSyncCalendar: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SYNC_CALENDAR, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SYNC_CALENDAR, value).apply()
@@ -122,6 +130,8 @@ class ConfigStore(context: Context) {
         private const val KEY_163_AUTH_CODE = "mail_163_auth_code"
         private const val KEY_BASE_URL = "worker_base_url"
         private const val KEY_API_TOKEN = "api_token"
+        private const val KEY_GITEE_REPO = "gitee_repo"
+        private const val KEY_GITEE_TOKEN = "gitee_token"
         private const val KEY_AUTO_SYNC_CALENDAR = "auto_sync_calendar"
         private const val KEY_CACHED_EVENTS = "cached_events_json"
         private const val KEY_LAST_SYNC_MSG = "last_sync_msg"

@@ -57,6 +57,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -91,8 +92,11 @@ import androidx.glance.appwidget.updateAll
 import com.interview.reminder.calendar.SystemCalendarSyncer
 import com.interview.reminder.data.ConfigStore
 import com.interview.reminder.model.InterviewEvent
+import com.interview.reminder.update.GiteeReleaseInfo
+import com.interview.reminder.update.GiteeUpdater
 import com.interview.reminder.widget.InterviewWidget
 import com.interview.reminder.worker.SyncEventsWorker
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -272,7 +276,7 @@ fun MainScreen(
                     selected = currentTab == 1,
                     onClick = { currentTab = 1 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("邮箱与保活", maxLines = 1) }
+                    label = { Text("设置与更新", maxLines = 1) }
                 )
             }
         }
@@ -789,6 +793,18 @@ private fun SettingsPage(
     var isTesting by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
 
+    // Gitee 在线更新状态
+    val localVersion = remember { GiteeUpdater.getLocalVersionName(context) }
+    var giteeRepo by remember { mutableStateOf(store.giteeRepo) }
+    var giteeToken by remember { mutableStateOf(store.giteeToken) }
+    var showGiteeToken by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingApk by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var updateStatusMsg by remember { mutableStateOf("") }
+    var latestRelease by remember { mutableStateOf<GiteeReleaseInfo?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -796,7 +812,7 @@ private fun SettingsPage(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("163 邮箱直连配置（v1.1.0 国内免翻墙版）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("163 邮箱直连配置（v$localVersion 国内免翻墙版）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
         OutlinedTextField(
             value = mail163User,
@@ -875,6 +891,199 @@ private fun SettingsPage(
                 color = if (testResult.startsWith("同步成功")) Color(0xFF15803D) else Color(0xFFB91C1C),
                 fontSize = 13.sp
             )
+        }
+
+        HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+
+        // Gitee 国内免翻墙应用内在线更新区域
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Gitee 在线更新",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                color = Color(0xFFE2E8F0),
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = "当前 v$localVersion",
+                    fontSize = 11.sp,
+                    color = Color(0xFF334155),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = giteeRepo,
+            onValueChange = { giteeRepo = it },
+            label = { Text("Gitee 仓库 (如 用户名/interview-reminder-163)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = giteeToken,
+            onValueChange = { giteeToken = it },
+            label = { Text("Gitee 私人令牌 (公开仓库留空，私有仓库填写)") },
+            singleLine = true,
+            visualTransformation = if (showGiteeToken) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showGiteeToken = !showGiteeToken }) {
+                    Text(if (showGiteeToken) "隐藏" else "显示", fontSize = 11.sp)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Button(
+                enabled = !isCheckingUpdate && !isDownloadingApk,
+                onClick = {
+                    store.giteeRepo = giteeRepo
+                    store.giteeToken = giteeToken
+                    isCheckingUpdate = true
+                    updateStatusMsg = "正在查询 Gitee 最新发行版..."
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            GiteeUpdater.checkLatestRelease(context, giteeRepo, giteeToken)
+                        }
+                        res.fold(
+                            onSuccess = { info ->
+                                latestRelease = info
+                                updateStatusMsg = if (info.hasUpdate) {
+                                    "发现新版本 ${info.tagName}（当前 v$localVersion）"
+                                } else {
+                                    "当前已是最新版本 (最新 Release: ${info.tagName})"
+                                }
+                            },
+                            onFailure = { err ->
+                                latestRelease = null
+                                updateStatusMsg = "检查失败：${err.message}"
+                            }
+                        )
+                        isCheckingUpdate = false
+                    }
+                }
+            ) {
+                Text(if (isCheckingUpdate) "检查中..." else "保存并检查更新")
+            }
+
+            val cachedFile = downloadedApkFile
+            if (cachedFile != null && cachedFile.exists()) {
+                OutlinedButton(
+                    onClick = { GiteeUpdater.installApk(context, cachedFile) }
+                ) {
+                    Text("调起系统安装")
+                }
+            }
+        }
+
+        if (updateStatusMsg.isNotBlank()) {
+            Text(
+                text = updateStatusMsg,
+                color = when {
+                    updateStatusMsg.startsWith("发现新版本") -> Color(0xFF1D4ED8)
+                    updateStatusMsg.startsWith("当前已是最新") || updateStatusMsg.startsWith("下载完成") -> Color(0xFF15803D)
+                    else -> Color(0xFFB91C1C)
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        val releaseInfo = latestRelease
+        if (releaseInfo != null && releaseInfo.hasUpdate) {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${releaseInfo.title} (${releaseInfo.tagName})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = Color(0xFF0F172A)
+                    )
+                    Text(
+                        text = releaseInfo.changelog,
+                        fontSize = 12.sp,
+                        color = Color(0xFF334155)
+                    )
+
+                    if (isDownloadingApk) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("正在下载安装包: $downloadProgress%", fontSize = 12.sp, color = Color(0xFF1D4ED8))
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (releaseInfo.apkDownloadUrl.isNotBlank()) {
+                            Button(
+                                enabled = !isDownloadingApk,
+                                onClick = {
+                                    isDownloadingApk = true
+                                    downloadProgress = 0
+                                    scope.launch {
+                                        val dlRes = withContext(Dispatchers.IO) {
+                                            GiteeUpdater.downloadApk(
+                                                context = context,
+                                                apkUrl = releaseInfo.apkDownloadUrl,
+                                                accessToken = giteeToken,
+                                                onProgress = { pct ->
+                                                    scope.launch { downloadProgress = pct }
+                                                }
+                                            )
+                                        }
+                                        isDownloadingApk = false
+                                        dlRes.fold(
+                                            onSuccess = { apkFile ->
+                                                downloadedApkFile = apkFile
+                                                updateStatusMsg = "下载完成，正在调起系统覆盖安装..."
+                                                GiteeUpdater.installApk(context, apkFile)
+                                            },
+                                            onFailure = { err ->
+                                                updateStatusMsg = "下载失败：${err.message}"
+                                            }
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text("应用内下载并安装", fontSize = 12.sp)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releaseInfo.releaseWebUrl))
+                                runCatching { context.startActivity(intent) }
+                            }
+                        ) {
+                            Text("浏览器打开下载页", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
         }
 
         Column(

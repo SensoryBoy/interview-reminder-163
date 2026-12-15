@@ -73,3 +73,15 @@ $env:WORKER_BASE_URL="https://interview-reminder-worker.xxx.workers.dev"
 $env:WORKER_API_TOKEN="你的API_TOKEN"
 python sync_163_fallback.py
 ```
+
+---
+
+## 第五步：使用 Gitee Releases 实现手机端在线更新（v1.2.0+）
+
+1. 在 [Gitee](https://gitee.com/) 新建一个仓库（例如 `你的用户名/interview-reminder-163`，推荐公开仓库以便免令牌下载；若设为私有仓库，需在 Gitee `设置 -> 私人令牌` 生成一个只读 `projects` 令牌填入手机 App）。
+2. 每次修改代码并提升 `android-app/app/build.gradle.kts` 中的 `versionName`（例如 `1.3.0`）与 `versionCode` 后，编译生成新的 `163面试提醒.apk`。
+3. 在该 Gitee 仓库页面点击 **发行版 (Releases) -> 创建发行版**：
+   - **标签 (Tag)**：填写语义化版本号，例如 `v1.3.0`（须大于手机当前安装版本）。
+   - **发行版标题与内容**：填写更新说明。
+   - **上传附件**：将编译好的 `163面试提醒.apk` 作为发行版附件上传并点击发布。
+4. 打开手机 App -> **设置与更新** -> 在「Gitee 在线更新」处填入 `你的用户名/interview-reminder-163` -> 点击 **保存并检查更新** -> 点击 **应用内下载并安装** 即可直接覆盖升级（保留全部邮箱配置与历史数据）。
