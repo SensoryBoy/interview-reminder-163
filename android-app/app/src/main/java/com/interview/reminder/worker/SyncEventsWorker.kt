@@ -59,8 +59,11 @@ class SyncEventsWorker(
             if (user163.isNotBlank() && auth163.isNotBlank()) {
                 val imapResult = Imap163Client.fetchRecruitEvents(user163, auth163)
                 return imapResult.fold(
-                    onSuccess = { fetched ->
-                        val merged = store.mergeAndSaveEvents(fetched)
+                    onSuccess = { fetchedItems ->
+                        for (item in fetchedItems) {
+                            store.saveMailHtml(item.event.id, item.htmlBody)
+                        }
+                        val merged = store.mergeAndSaveEvents(fetchedItems.map { it.event })
                         applySideEffects(context, store, merged, "163直连已同步 ${merged.size} 条")
                         true
                     },

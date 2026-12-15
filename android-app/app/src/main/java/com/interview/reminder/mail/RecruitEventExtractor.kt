@@ -142,9 +142,11 @@ object RecruitEventExtractor {
             deadline = deadline,
             locationOrUrl = targetUrl,
             accessCode = accessCode,
-            summary = subject.take(30),
+            summary = subject.take(40),
             status = "pending",
-            updatedAt = Instant.now().toString()
+            updatedAt = Instant.now().toString(),
+            mailSubject = subject,
+            mailSender = sender
         )
     }
 

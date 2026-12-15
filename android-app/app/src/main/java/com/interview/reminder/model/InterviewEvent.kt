@@ -24,7 +24,9 @@ data class InterviewEvent(
     val accessCode: String,
     val summary: String,
     val status: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val mailSubject: String = "",
+    val mailSender: String = ""
 ) {
     /**
      * 获取核心目标时间戳（毫秒）：面试/笔试优先取 startTime，测评取 deadline
@@ -110,6 +112,8 @@ data class InterviewEvent(
                     put("summary", ev.summary)
                     put("status", ev.status)
                     put("updated_at", ev.updatedAt)
+                    put("mail_subject", ev.mailSubject)
+                    put("mail_sender", ev.mailSender)
                 }
                 array.put(obj)
             }
@@ -146,7 +150,9 @@ data class InterviewEvent(
                 accessCode = obj.optString("access_code", ""),
                 summary = obj.optString("summary", ""),
                 status = obj.optString("status", "pending"),
-                updatedAt = obj.optString("updated_at", "")
+                updatedAt = obj.optString("updated_at", ""),
+                mailSubject = obj.optString("mail_subject", obj.optString("summary", "")),
+                mailSender = obj.optString("mail_sender", "")
             )
         }
 

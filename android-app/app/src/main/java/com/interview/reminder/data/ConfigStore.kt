@@ -9,6 +9,8 @@ import com.interview.reminder.model.InterviewEvent
 class ConfigStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // 独立存储原邮件 HTML 正文，避免桌面小组件读取主配置时体积过大
+    private val mailBodyPrefs = context.getSharedPreferences(MAIL_BODY_PREFS_NAME, Context.MODE_PRIVATE)
 
     var mail163User: String
         get() = prefs.getString(KEY_163_USER, "")?.trim().orEmpty()
@@ -104,8 +106,18 @@ class ConfigStore(context: Context) {
         prefs.edit().putBoolean("notified_$notifyKey", true).apply()
     }
 
+    fun saveMailHtml(eventId: String, html: String) {
+        if (eventId.isBlank() || html.isBlank()) return
+        mailBodyPrefs.edit().putString("html_$eventId", html.take(40_000)).apply()
+    }
+
+    fun getMailHtml(eventId: String): String {
+        return mailBodyPrefs.getString("html_$eventId", "").orEmpty()
+    }
+
     companion object {
         private const val PREFS_NAME = "interview_reminder_prefs"
+        private const val MAIL_BODY_PREFS_NAME = "interview_mail_bodies_prefs"
         private const val KEY_163_USER = "mail_163_user"
         private const val KEY_163_AUTH_CODE = "mail_163_auth_code"
         private const val KEY_BASE_URL = "worker_base_url"

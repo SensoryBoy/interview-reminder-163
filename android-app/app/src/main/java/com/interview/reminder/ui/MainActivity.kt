@@ -9,12 +9,18 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,8 +41,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -46,6 +54,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +66,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +86,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.glance.appwidget.updateAll
 import com.interview.reminder.calendar.SystemCalendarSyncer
 import com.interview.reminder.data.ConfigStore
@@ -87,24 +98,82 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 主界面：自适应日程看板（待办/已完成分类） + 163 邮箱直连配置与荣耀/小米保活指南
+ * 主界面：自适应日程看板 + 163 原邮件全文阅读与一键唤起网易邮箱 + 保活指南
  */
 class MainActivity : ComponentActivity() {
+
+    private var pendingOpenEventId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SyncEventsWorker.schedulePeriodic(applicationContext)
+        pendingOpenEventId = intent?.getStringExtra("open_event_id")
 
         setContent {
             MaterialTheme {
-                MainScreen()
+                MainScreen(
+                    openEventId = pendingOpenEventId,
+                    onConsumeOpenEventId = { pendingOpenEventId = null }
+                )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingOpenEventId = intent.getStringExtra("open_event_id")
+    }
+}
+
+/**
+ * 唤起网易邮箱大师客户端（未安装时回退至 163 邮箱网页版），并自动复制邮件标题便于秒搜定位
+ */
+private fun launchNetEaseMailForEvent(context: Context, ev: InterviewEvent) {
+    val subjectToCopy = ev.mailSubject.ifBlank { ev.summary }
+    if (subjectToCopy.isNotBlank()) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("mail_subject", subjectToCopy))
+    }
+
+    val pm = context.packageManager
+    val launchIntent = pm.getLaunchIntentForPackage("com.netease.mail")
+        ?: pm.getLaunchIntentForPackage("com.netease.mobimail")
+
+    if (launchIntent != null) {
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Toast.makeText(context, "已复制邮件标题，正在打开网易邮箱大师", Toast.LENGTH_SHORT).show()
+        context.startActivity(launchIntent)
+        return
+    }
+
+    val schemeOpened = runCatching {
+        val schemeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("neteasemail://")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(schemeIntent)
+        true
+    }.getOrDefault(false)
+
+    if (schemeOpened) {
+        Toast.makeText(context, "已复制邮件标题，正在唤起网易邮箱", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    // 未安装网易邮箱客户端时打开 163 网页版
+    Toast.makeText(context, "未检测到邮箱大师，已复制标题并打开 163 网页邮箱", Toast.LENGTH_SHORT).show()
+    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://mail.163.com")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(webIntent) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen() {
+fun MainScreen(
+    openEventId: String?,
+    onConsumeOpenEventId: () -> Unit
+) {
     val context = LocalContext.current
     val store = remember { ConfigStore(context) }
     val scope = rememberCoroutineScope()
@@ -113,6 +182,18 @@ fun MainScreen() {
     var events by remember { mutableStateOf(store.getCachedEvents()) }
     var syncStatus by remember { mutableStateOf(store.lastSyncMessage) }
     var isSyncing by remember { mutableStateOf(false) }
+    var selectedMailEvent by remember { mutableStateOf<InterviewEvent?>(null) }
+
+    // 响应从桌面可滑动小组件点击某条日程直接进入原邮件详情
+    LaunchedEffect(openEventId, events) {
+        if (!openEventId.isNullOrBlank()) {
+            val target = events.firstOrNull { it.id == openEventId }
+            if (target != null) {
+                selectedMailEvent = target
+            }
+            onConsumeOpenEventId()
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -133,6 +214,18 @@ fun MainScreen() {
             }
         }.toTypedArray()
         permissionLauncher.launch(perms)
+    }
+
+    // 若当前打开了某封 163 原邮件详情页，全屏展示原邮件并接管返回键
+    val viewingEvent = selectedMailEvent
+    if (viewingEvent != null) {
+        OriginalMailReaderScreen(
+            event = viewingEvent,
+            mailHtml = remember(viewingEvent.id) { store.getMailHtml(viewingEvent.id) },
+            onBack = { selectedMailEvent = null },
+            onOpenNetEaseApp = { launchNetEaseMailForEvent(context, viewingEvent) }
+        )
+        return
     }
 
     Scaffold(
@@ -193,6 +286,8 @@ fun MainScreen() {
                 EventListPage(
                     events = events,
                     syncStatus = syncStatus,
+                    onOpenOriginalMail = { ev -> selectedMailEvent = ev },
+                    onJumpNetEaseMail = { ev -> launchNetEaseMailForEvent(context, ev) },
                     onToggleStatus = { event ->
                         scope.launch {
                             val updated = withContext(Dispatchers.IO) {
@@ -221,6 +316,184 @@ fun MainScreen() {
     }
 }
 
+/**
+ * 原版 163 邮件全文阅读页（原样渲染 HTML 邮件排版 + 支持点击邮件内链接 + 一键跳转网易邮箱客户端）
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun OriginalMailReaderScreen(
+    event: InterviewEvent,
+    mailHtml: String,
+    onBack: () -> Unit,
+    onOpenNetEaseApp: () -> Unit
+) {
+    val context = LocalContext.current
+    BackHandler(onBack = onBack)
+
+    val fullTitle = event.mailSubject.ifBlank { event.summary.ifBlank { "${event.company} ${event.eventType}" } }
+    val wrappedHtml = remember(mailHtml, event.id) {
+        val bodyContent = mailHtml.ifBlank {
+            "<p style='color:#475569;'>当前缓存中暂无该邮件正文，请返回首页点击右上角「刷新」重新拉取一次 163 邮箱即可查看原邮件全文。</p>"
+        }
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <style>
+                body {
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                    color: #0F172A;
+                    background: #FFFFFF;
+                    font-size: 15px;
+                    line-height: 1.65;
+                    word-wrap: break-word;
+                    overflow-wrap: break-word;
+                    padding: 14px;
+                    margin: 0;
+                }
+                img, table { max-width: 100% !important; height: auto !important; }
+                a { color: #1D4ED8; word-break: break-all; }
+            </style>
+        </head>
+        <body>$bodyContent</body>
+        </html>
+        """.trimIndent()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                title = {
+                    Text(
+                        text = "163 原邮件详情",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                },
+                actions = {
+                    TextButton(onClick = onOpenNetEaseApp) {
+                        Text("去网易邮箱", fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .background(Color.White)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF8FAFC))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = fullTitle,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color(0xFF0F172A)
+                )
+                if (event.mailSender.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "发件人: ${event.mailSender}",
+                        fontSize = 12.sp,
+                        color = Color(0xFF475569)
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "识别时间: ${event.formattedTime()}",
+                    fontSize = 12.sp,
+                    color = Color(0xFF334155)
+                )
+
+                if (event.locationOrUrl.startsWith("http") || event.accessCode.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (event.locationOrUrl.startsWith("http")) {
+                            Button(
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(event.locationOrUrl)))
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("进入会议/答题链接", fontSize = 12.sp)
+                            }
+                        }
+                        if (event.accessCode.isNotBlank()) {
+                            OutlinedButton(
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("code", event.accessCode))
+                                    Toast.makeText(context, "已复制口令: ${event.accessCode}", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("复制口令 ${event.accessCode}", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFFE2E8F0))
+
+            // 渲染 163 原邮件 HTML，点击邮件内超链接直接调用系统浏览器或腾讯会议打开
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = false
+                        settings.loadsImagesAutomatically = true
+                        settings.defaultTextEncodingName = "utf-8"
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val targetUri = request?.url ?: return false
+                                runCatching {
+                                    val extIntent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    ctx.startActivity(extIntent)
+                                }
+                                return true
+                            }
+                        }
+                    }
+                },
+                update = { webView ->
+                    webView.loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
+                }
+            )
+        }
+    }
+}
+
 private enum class StatusFilter {
     PENDING,
     DONE,
@@ -232,6 +505,8 @@ private enum class StatusFilter {
 private fun EventListPage(
     events: List<InterviewEvent>,
     syncStatus: String,
+    onOpenOriginalMail: (InterviewEvent) -> Unit,
+    onJumpNetEaseMail: (InterviewEvent) -> Unit,
     onToggleStatus: (InterviewEvent) -> Unit,
     onGoSettings: () -> Unit
 ) {
@@ -258,13 +533,12 @@ private fun EventListPage(
         Text(
             text = "同步状态: $syncStatus",
             fontSize = 12.sp,
-            color = Color(0xFF64748B),
+            color = Color(0xFF475569),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(bottom = 6.dp)
         )
 
-        // 分段筛选：清晰区分“待办（需参加）”与“已完成（历史归档）”
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -299,10 +573,10 @@ private fun EventListPage(
             ) {
                 val emptyHint = when {
                     events.isEmpty() -> "暂无捕获到的笔面试邮件\n请先到「邮箱与保活」填写 163 邮箱和 16 位授权码"
-                    filter == StatusFilter.PENDING -> "当前所有笔面试均已处理完 🎉\n可切换到「已完成」查看历史记录"
+                    filter == StatusFilter.PENDING -> "当前所有笔面试均已处理完\n可切换到「已完成」查看历史记录"
                     else -> "暂无已完成的记录"
                 }
-                Text(emptyHint, color = Color(0xFF64748B), fontSize = 14.sp)
+                Text(emptyHint, color = Color(0xFF475569), fontSize = 14.sp)
                 if (events.isEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = onGoSettings) {
@@ -325,23 +599,30 @@ private fun EventListPage(
                         else -> Color(0xFFDCFCE7)
                     }
                     val typeTextColor = when (ev.eventType) {
-                        "面试" -> Color(0xFF1D4ED8)
-                        "笔试" -> Color(0xFF6D28D9)
-                        "测评" -> Color(0xFFC2410C)
-                        else -> Color(0xFF15803D)
+                        "面试" -> Color(0xFF1E40AF)
+                        "笔试" -> Color(0xFF5B21B6)
+                        "测评" -> Color(0xFF9A3412)
+                        else -> Color(0xFF166534)
                     }
                     val statusColor = when {
-                        isDone -> Color(0xFF16A34A)
-                        isConflict || ev.isUrgent() || ev.eventType == "测评" -> Color(0xFFDC2626)
-                        else -> Color(0xFF2563EB)
+                        isDone -> Color(0xFF15803D)
+                        isConflict || ev.isUrgent() || ev.eventType == "测评" -> Color(0xFFB91C1C)
+                        else -> Color(0xFF1D4ED8)
                     }
 
                     Card(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isConflict && !isDone) Color(0xFFFCA5A5) else Color(0xFFE2E8F0)
+                        ),
                         colors = CardDefaults.cardColors(
                             containerColor = if (isDone) Color(0xFFF8FAFC) else Color.White
                         ),
-                        elevation = CardDefaults.cardElevation(defaultElevation = if (isDone) 0.dp else 2.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenOriginalMail(ev) }
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
@@ -365,6 +646,7 @@ private fun EventListPage(
                                     text = ev.company,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp,
+                                    color = Color(0xFF0F172A),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -386,7 +668,7 @@ private fun EventListPage(
                             Text(
                                 text = "岗位: ${ev.position} · ${ev.round}",
                                 fontSize = 13.sp,
-                                color = Color(0xFF475569),
+                                color = Color(0xFF334155),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -404,23 +686,55 @@ private fun EventListPage(
                                     color = Color(0xFF334155)
                                 )
                             }
-                            if (ev.summary.isNotBlank()) {
+                            val displaySubject = ev.mailSubject.ifBlank { ev.summary }
+                            if (displaySubject.isNotBlank()) {
                                 Text(
-                                    text = "邮件主题: ${ev.summary}",
+                                    text = "邮件主题: $displaySubject",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF64748B),
+                                    color = Color(0xFF475569),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
-                            // FlowRow 自动换行适配不同屏幕宽度，防止小屏荣耀/小米手机按钮被裁剪
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    onClick = { onOpenOriginalMail(ev) }
+                                ) {
+                                    Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("查看原邮件", fontSize = 12.sp)
+                                }
+
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    onClick = { onJumpNetEaseMail(ev) }
+                                ) {
+                                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("跳网易邮箱", fontSize = 12.sp)
+                                }
+
+                                if (ev.locationOrUrl.startsWith("http")) {
+                                    OutlinedButton(
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        onClick = {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ev.locationOrUrl))
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("进入链接", fontSize = 12.sp)
+                                    }
+                                }
+
                                 if (ev.accessCode.isNotBlank()) {
                                     OutlinedButton(
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -435,23 +749,11 @@ private fun EventListPage(
                                         Text("复制口令", fontSize = 12.sp)
                                     }
                                 }
-                                if (ev.locationOrUrl.startsWith("http")) {
-                                    OutlinedButton(
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        onClick = {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ev.locationOrUrl))
-                                            context.startActivity(intent)
-                                        }
-                                    ) {
-                                        Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("打开入口", fontSize = 12.sp)
-                                    }
-                                }
+
                                 Button(
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     colors = if (isDone) {
-                                        ButtonDefaults.buttonColors(containerColor = Color(0xFF64748B))
+                                        ButtonDefaults.buttonColors(containerColor = Color(0xFF475569))
                                     } else {
                                         ButtonDefaults.buttonColors()
                                     },
@@ -494,7 +796,7 @@ private fun SettingsPage(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("163 邮箱直连配置（国内 5G 免翻墙直连）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("163 邮箱直连配置（v1.1.0 国内免翻墙版）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
         OutlinedTextField(
             value = mail163User,
@@ -570,7 +872,7 @@ private fun SettingsPage(
         if (testResult.isNotBlank()) {
             Text(
                 text = testResult,
-                color = if (testResult.startsWith("同步成功")) Color(0xFF16A34A) else Color(0xFFDC2626),
+                color = if (testResult.startsWith("同步成功")) Color(0xFF15803D) else Color(0xFFB91C1C),
                 fontSize = 13.sp
             )
         }
@@ -587,7 +889,7 @@ private fun SettingsPage(
             Text("2. 开启「IMAP/SMTP服务」并完成短信验证，复制生成的 16 位授权码填入上方。", fontSize = 12.sp)
             Spacer(modifier = Modifier.height(6.dp))
             Text("荣耀 MagicOS / 小米 HyperOS 必做保活设置", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text("1. 桌面添加小组件：长按桌面空白处 -> 桌面卡片/小组件 -> 选择「面试笔试倒计时」。", fontSize = 12.sp)
+            Text("1. 桌面添加小组件：长按桌面空白处 -> 桌面卡片/小组件 -> 选择「面试笔试倒计时」（支持上下自由滑动）。", fontSize = 12.sp)
             Text("2. 小米 HyperOS：长按本 App 图标 -> 应用信息 -> 省电策略选「无限制」，开启「自启动」。", fontSize = 12.sp)
             Text("3. 荣耀 MagicOS：设置 -> 应用 -> 应用启动管理 -> 关闭本 App「自动管理」，开启「允许自启动/后台活动」。", fontSize = 12.sp)
         }
