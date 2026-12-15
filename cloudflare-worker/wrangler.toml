@@ -1,0 +1,19 @@
+name = "interview-reminder-worker"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# 绑定 KV 命名空间用于存储解析后的求职事件
+[[kv_namespaces]]
+binding = "EVENTS_KV"
+id = "d41700817d8c49a29ca8b2aff3705e9f"
+
+[vars]
+# 兼容 OpenAI 格式的模型接口地址（可选：未配置 LLM_API_KEY 时自动降级为内置正则抽取）
+LLM_BASE_URL = "https://api.deepseek.com/v1"
+LLM_MODEL = "deepseek-chat"
+# ntfy 跨平台推送主题地址（荣耀/小米手机安装 ntfy App 订阅该主题即可秒收推送）
+NTFY_TOPIC_URL = "https://ntfy.sh/interview_163_4eb4c0aef4dc"
+
+# 敏感密钥已通过 wrangler secret put 托管：
+# API_TOKEN (必填)
+# LLM_API_KEY (可选)

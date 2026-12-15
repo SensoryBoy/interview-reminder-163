@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">163面试提醒</string>
+    <string name="widget_name">面试笔试倒计时</string>
+    <string name="widget_description">自动同步 163 邮箱中的面试、笔试与测评倒计时卡片</string>
+</resources>

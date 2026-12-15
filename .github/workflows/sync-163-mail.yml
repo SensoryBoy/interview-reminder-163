@@ -1,0 +1,41 @@
+name: Sync 163 Mail to Interview Worker
+
+on:
+  schedule:
+    # 每 15 分钟自动扫描一次 163 邮箱
+    - cron: "*/15 * * * *"
+  # 支持在 GitHub 网页 Actions 页面手动点击触发立即同步
+  workflow_dispatch:
+
+jobs:
+  sync-163:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 环境
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "imap-fallback/requirements.txt"
+
+      - name: 恢复已处理邮件 UID 缓存
+        uses: actions/cache@v4
+        with:
+          path: imap-fallback/.processed_uids.json
+          key: 163-uids-${{ github.run_id }}
+          restore-keys: |
+            163-uids-
+
+      - name: 安装依赖
+        run: pip install -r imap-fallback/requirements.txt
+
+      - name: 拉取 163 邮箱并同步至 Cloudflare Worker
+        env:
+          MAIL_163_USER: ${{ secrets.MAIL_163_USER }}
+          MAIL_163_AUTH_CODE: ${{ secrets.MAIL_163_AUTH_CODE }}
+          WORKER_BASE_URL: https://interview-reminder-worker.paperleaf-1f3d8a92.workers.dev
+          WORKER_API_TOKEN: ${{ secrets.WORKER_API_TOKEN }}
+        run: python imap-fallback/sync_163_fallback.py
